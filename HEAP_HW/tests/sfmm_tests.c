@@ -239,3 +239,139 @@ Test(sfmm_basecode_suite, realloc_smaller_block_free_block, .timeout = TEST_TIME
 
 //Test(sfmm_student_suite, student_test_1, .timeout = TEST_TIMEOUT) {
 //}
+
+Test(sfmm_student_suite, quick_list_reuse, .timeout = TEST_TIMEOUT) {
+    void *a = sf_malloc(8);
+    void *b = sf_malloc(8);
+
+    cr_assert_not_null(a);
+    cr_assert_not_null(b);
+
+    sf_free(a);
+    sf_free(b);
+
+    cr_assert_eq(sf_quick_lists[0].length, 2);
+
+    void *c = sf_malloc(16);
+
+    cr_assert_eq(c, b);
+    cr_assert_eq(sf_quick_lists[0].length, 1);
+
+    sf_block *block = (sf_block *)((char *)c - 8);
+    sf_header header = block->header ^ MAGIC;
+
+    cr_assert(header & THIS_BLOCK_ALLOCATED);
+    cr_assert(!(header & IN_QUICK_LIST));
+    cr_assert_eq(header >> 32, 16);
+
+    void *d = sf_malloc(8);
+
+    cr_assert_eq(d, a);
+    cr_assert_eq(sf_quick_lists[0].length, 0);
+    cr_assert_null(sf_quick_lists[0].first);
+
+    assert_free_block_count(3984, 1);
+}
+
+Test(sfmm_student_suite, quick_list_flush, .timeout = TEST_TIMEOUT) {
+    void *ptrs[QUICK_LIST_MAX + 1];
+
+    for (int i = 0; i <= QUICK_LIST_MAX; ++i) { ptrs[i] = sf_malloc(8); cr_assert_not_null(ptrs[i]); }
+    for (int i = 0; i < QUICK_LIST_MAX; ++i) sf_free(ptrs[i]);
+
+    cr_assert_eq(sf_quick_lists[0].length, QUICK_LIST_MAX);
+
+    assert_quick_list_block_count(32, QUICK_LIST_MAX);
+
+    sf_free(ptrs[QUICK_LIST_MAX]);
+
+    cr_assert_eq(sf_quick_lists[0].length, 1);
+    cr_assert_eq(sf_quick_lists[0].first, (sf_block *)((char *)ptrs[QUICK_LIST_MAX] - 8));
+
+    assert_quick_list_block_count(0, 1);
+
+    assert_free_block_count(0, 2);
+    assert_free_block_count(160, 1);
+    assert_free_block_count(3856, 1);
+}
+
+Test(sfmm_student_suite, invalid_double_free, .timeout = TEST_TIMEOUT, .signal = SIGABRT) {
+    void *ptr = sf_malloc(8);
+
+    cr_assert_not_null(ptr);
+    sf_free(ptr);
+    sf_free(ptr);
+}
+
+Test(sfmm_student_suite, realloc_preserve_payload, .timeout = TEST_TIMEOUT) {
+
+    unsigned char *ptr = sf_malloc(64);
+
+    cr_assert_not_null(ptr);
+
+    for (int i = 0; i < 64; ++i) ptr[i] = (unsigned char)(i + 1);
+
+    unsigned char *expanded = sf_realloc(ptr, 512);
+
+    cr_assert_not_null(expanded);
+    cr_assert_neq(expanded, ptr);
+
+    for (int i = 0; i < 64; ++i) cr_assert_eq(expanded[i], i + 1);
+
+    unsigned char *shrunk = sf_realloc(expanded, 24);
+
+    cr_assert_not_null(shrunk);
+    cr_assert_eq(shrunk, expanded);
+
+    for (int i = 0; i < 24; ++i) cr_assert_eq(shrunk[i], i + 1);
+
+    sf_block *block = (sf_block *)((char *)shrunk - 8);
+    sf_header header = block->header ^ MAGIC;
+
+    cr_assert_eq(header >> 32, 24);
+    cr_assert_eq(header & 0xFFFFFFF0ULL, 48);
+}
+
+Test(sfmm_student_suite, memory_statistics, .timeout = TEST_TIMEOUT) {
+    cr_assert_float_eq(sf_fragmentation(), 0.0, 1e-9);
+    cr_assert_float_eq(sf_utilization(), 0.0, 1e-9);
+
+    void *a = sf_malloc(16);
+
+    cr_assert_not_null(a);
+
+    cr_assert_float_eq(sf_fragmentation(), 16.0 / 32, 1e-9);
+    cr_assert_float_eq(sf_utilization(), 16.0 / 4096, 1e-9);
+
+    void *b = sf_malloc(100);
+
+    cr_assert_not_null(b);
+
+    cr_assert_float_eq(sf_fragmentation(), 116.0 / 160, 1e-9);
+    cr_assert_float_eq(sf_utilization(), 116.0 / 4096, 1e-9);
+
+    sf_free(a);
+
+    cr_assert_float_eq(sf_fragmentation(), 100.0 / 128, 1e-9);
+    cr_assert_float_eq(sf_utilization(), 116.0 / 4096, 1e-9);
+
+    void *resized = sf_realloc(b, 50);
+
+    cr_assert_eq(resized, b);
+
+    cr_assert_float_eq(sf_fragmentation(), 50.0 / 80, 1e-9);
+    cr_assert_float_eq(sf_utilization(), 116.0 / 4096, 1e-9);
+
+    void *c = sf_malloc(8);
+
+    cr_assert_eq(c, a);
+
+    cr_assert_float_eq(sf_fragmentation(), 58.0 / 112, 1e-9);
+    cr_assert_float_eq(sf_utilization(), 116.0 / 4096, 1e-9);
+
+    sf_free(c);
+    sf_free(resized);
+
+    cr_assert_float_eq(sf_fragmentation(), 0.0, 1e-9);
+    cr_assert_float_eq(sf_utilization(), 116.0 / 4096, 1e-9);
+}
