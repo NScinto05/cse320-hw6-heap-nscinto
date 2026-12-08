@@ -431,23 +431,3 @@ static void record_deallocation(sf_block *block) {
 static void update_peak_payload(void) {
     if (current_payload > peak_payload) peak_payload = current_payload;
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
